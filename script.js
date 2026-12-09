@@ -1,398 +1,400 @@
-const canvas = document.getElementById('heartCanvas');
-const ctx = canvas.getContext('2d');
-const replayBtn = document.getElementById('replayBtn');
+const canvas = document.getElementById("heartCanvas");
+const ctx = canvas.getContext("2d", { alpha: true });
+const replayButton = document.getElementById("replayBtn");
 
-let width, height;
-let outlineWords = [];
-let fillWords = [];
-let shockwaves = [];
-let ambientDust = [];
-let animationId;
-
-let phase = 'outline'; // 'outline' -> 'filling' -> 'alive'
-let outlineIndex = 0;
-let fillIndex = 0;
-let animTime = 0;
-let lastBeatCycle = 0;
-
-const mouse = { x: -1000, y: -1000 };
-
-// باليت ألوان غنية بلمعة وردية وذهبية خفيفة
-const colors = ['#ff4d6d', '#ff758f', '#ff9ebb', '#ffd166', '#ff5c8a', '#f4a261'];
-
-// "كانبغيك" بلغات متعددة من العالم
+const palette = ["#ff829c", "#ff9eb2", "#f7b7c3", "#f3c88a", "#e889aa", "#d99ac7"];
 const lovePhrases = [
-  'I love you',
-  'Je t’aime',
-  'Te quiero',
-  'Ti amo',
-  'Ich liebe dich',
-  'Kanbghik',
-  'أحبك',
-  '사랑해',
-  '愛してる',
-  'Eu te amo',
-  'Ik hou van jou',
-  'Я тебя люблю',
-  'Seni seviyorum',
-  'Main tumse pyar karta hoon',
-  'S’agapo',
-  'Kocham cię',
-  'Miluji tě',
-  'Aloha au ia ʻoe',
-  'Naku penda',
-  'Mahal kita'
+  "I love you",
+  "Je t’aime",
+  "Te quiero",
+  "Ti amo",
+  "Ich liebe dich",
+  "Kanbghik",
+  "أحبك",
+  "사랑해",
+  "愛してる",
+  "Eu te amo",
+  "Ik hou van jou",
+  "Я тебя люблю",
+  "Seni seviyorum",
+  "Main tumse pyar karta hoon",
+  "S’agapo",
+  "Kocham cię",
+  "Miluji tě",
+  "Aloha au ia ʻoe",
+  "Naku penda",
+  "Mahal kita"
 ];
 
-function getHeartPoint(t, scale, centerX, centerY) {
-  const x = 16 * Math.pow(Math.sin(t), 3);
-  const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+const pointer = { x: -1000, y: -1000, active: false, strength: 0 };
+const settings = {
+  outlineWordsPerSecond: 4.5,
+  fillWordsPerSecond: 12,
+  repulsionRadius: 112,
+  repulsionDistance: 24
+};
+
+let width = 0;
+let height = 0;
+let pixelRatio = 1;
+let centerX = 0;
+let centerY = 0;
+let scale = 1;
+let fontSize = 12;
+let outlineWords = [];
+let fillWords = [];
+let particles = [];
+let ripples = [];
+let sparks = [];
+let phase = "outline";
+let outlineProgress = 0;
+let fillProgress = 0;
+let animationTime = 0;
+let previousFrameTime = 0;
+let resizeId = 0;
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function getHeartPoint(t) {
   return {
-    x: centerX + x * scale,
-    y: centerY + y * scale
+    x: centerX + 16 * Math.pow(Math.sin(t), 3) * scale,
+    y: centerY - (
+      13 * Math.cos(t) -
+      5 * Math.cos(2 * t) -
+      2 * Math.cos(3 * t) -
+      Math.cos(4 * t)
+    ) * scale
   };
 }
 
-function createDust() {
-  ambientDust = [];
-  const count = 65;
-  for (let i = 0; i < count; i++) {
-    ambientDust.push({
-      x: Math.random() * width,
-      y: Math.random() * height,
-      r: 0.7 + Math.random() * 1.6,
-      vx: (Math.random() - 0.5) * 0.2,
-      vy: -0.15 - Math.random() * 0.35,
-      phase: Math.random() * Math.PI * 2,
-      color: colors[Math.floor(Math.random() * colors.length)]
+function makeWord(x, y, index, isOutline) {
+  const text = isOutline ? lovePhrases[index % lovePhrases.length] : lovePhrases[Math.floor(Math.random() * lovePhrases.length)];
+  const size = isOutline ? fontSize : fontSize * 0.82;
+  const weight = isOutline ? 650 : 560;
+  const maxWidth = fontSize * (isOutline ? 5.2 : 7.1);
+  ctx.font = `${weight} ${size}px "Segoe UI", "Helvetica Neue", sans-serif`;
+  const renderSize = size * Math.min(1, maxWidth / ctx.measureText(text).width);
+
+  return {
+    baseX: x,
+    baseY: y,
+    x,
+    y,
+    text,
+    renderSize,
+    color: palette[index % palette.length],
+    seed: x * 0.013 + y * 0.017 + index,
+    isOutline
+  };
+}
+
+function buildHeartPath() {
+  const path = new Path2D();
+  const samples = 720;
+
+  for (let i = 0; i <= samples; i++) {
+    const point = getHeartPoint((i / samples) * Math.PI * 2);
+    if (i === 0) path.moveTo(point.x, point.y);
+    else path.lineTo(point.x, point.y);
+  }
+
+  path.closePath();
+  return path;
+}
+
+function buildWords() {
+  outlineWords = [];
+  fillWords = [];
+
+  const path = buildHeartPath();
+  const outlineGap = Math.max(fontSize * 5.1, scale * 2.3);
+  const samples = 900;
+  let lastPoint = null;
+
+  for (let i = 0; i <= samples; i++) {
+    const point = getHeartPoint((i / samples) * Math.PI * 2);
+    if (!lastPoint || Math.hypot(point.x - lastPoint.x, point.y - lastPoint.y) >= outlineGap) {
+      outlineWords.push(makeWord(point.x, point.y, outlineWords.length, true));
+      lastPoint = point;
+    }
+  }
+
+  const stepX = fontSize * 8;
+  const stepY = fontSize * 2.8;
+  const left = centerX - scale * 15.5;
+  const right = centerX + scale * 15.5;
+  const top = centerY - scale * 16;
+  const bottom = centerY + scale * 17;
+
+  for (let row = 0, y = top; y <= bottom; row++, y += stepY) {
+    const offset = row % 2 ? stepX / 2 : 0;
+    for (let x = left + offset; x <= right; x += stepX) {
+      if (ctx.isPointInPath(path, x, y)) {
+        fillWords.push(makeWord(x, y, fillWords.length, false));
+      }
+    }
+  }
+}
+
+function makeParticles() {
+  const count = Math.min(58, Math.max(28, Math.round((width * height) / 26000)));
+  particles = Array.from({ length: count }, () => ({
+    x: Math.random() * width,
+    y: Math.random() * height,
+    radius: 0.6 + Math.random() * 1.2,
+    speed: 5 + Math.random() * 12,
+    drift: (Math.random() - 0.5) * 9,
+    phase: Math.random() * Math.PI * 2,
+    color: palette[Math.floor(Math.random() * palette.length)]
+  }));
+}
+
+function resizeCanvas() {
+  width = window.innerWidth;
+  height = window.innerHeight;
+  pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * pixelRatio);
+  canvas.height = Math.round(height * pixelRatio);
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+  scale = Math.min(width / 40, height / 32);
+  centerX = width / 2;
+  centerY = height / 2 - scale * 1.3;
+  fontSize = Math.max(9.5, Math.min(13, scale * 0.46));
+
+  buildWords();
+  makeParticles();
+  resetAnimation();
+}
+
+function resetAnimation() {
+  phase = "outline";
+  outlineProgress = 0;
+  fillProgress = 0;
+  animationTime = 0;
+  ripples = [];
+  sparks = [];
+  for (const word of outlineWords) {
+    word.x = word.baseX;
+    word.y = word.baseY;
+  }
+  for (const word of fillWords) {
+    word.x = word.baseX;
+    word.y = word.baseY;
+  }
+}
+
+function addRipple(x, y, color = "#ff9eb2", maxRadius = 150) {
+  ripples.push({ x, y, radius: 8, alpha: 0.48, maxRadius, color });
+}
+
+function addSparkBurst(x, y) {
+  for (let i = 0; i < 12; i++) {
+    const angle = (Math.PI * 2 * i) / 12 + Math.random() * 0.22;
+    const speed = 26 + Math.random() * 54;
+    sparks.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 0.72 + Math.random() * 0.32,
+      age: 0,
+      color: palette[i % palette.length]
     });
   }
 }
 
-function spawnShockwave(x, y, maxRadius = 240, color = '#ff758f') {
-  shockwaves.push({
-    x,
-    y,
-    radius: 15,
-    maxRadius,
-    alpha: 0.65,
-    color
-  });
-}
+function drawParticles(delta) {
+  for (const particle of particles) {
+    particle.y -= particle.speed * delta;
+    particle.x += particle.drift * delta;
+    particle.phase += delta * 1.4;
 
-function init() {
-  width = canvas.width = window.innerWidth;
-  height = canvas.height = window.innerHeight;
-
-  outlineWords = [];
-  fillWords = [];
-  shockwaves = [];
-  phase = 'outline';
-  outlineIndex = 0;
-  fillIndex = 0;
-  animTime = 0;
-  lastBeatCycle = 0;
-
-  createDust();
-
-  const scale = Math.min(width, height) / 35;
-  const centerX = width / 2;
-  const centerY = height / 2 - scale * 1.4;
-
-  // 1. محيط القلب من برا (Outline) بمسافات مضبوطة
-  let lastPoint = null;
-  const minOutlineGap = 48;
-  let counter = 0;
-
-  for (let t = 0; t <= Math.PI * 2 + 0.02; t += 0.01) {
-    const pt = getHeartPoint(t, scale, centerX, centerY);
-    if (!lastPoint) {
-      outlineWords.push({
-        baseX: pt.x,
-        baseY: pt.y,
-        x: pt.x,
-        y: pt.y,
-        text: lovePhrases[counter % lovePhrases.length],
-        color: colors[counter % colors.length],
-        alpha: 0,
-        bornTime: 0
-      });
-      counter++;
-      lastPoint = pt;
-    } else {
-      const dist = Math.hypot(pt.x - lastPoint.x, pt.y - lastPoint.y);
-      if (dist >= minOutlineGap) {
-        outlineWords.push({
-          baseX: pt.x,
-          baseY: pt.y,
-          x: pt.x,
-          y: pt.y,
-          text: lovePhrases[counter % lovePhrases.length],
-          color: colors[counter % colors.length],
-          alpha: 0,
-          bornTime: 0
-        });
-        counter++;
-        lastPoint = pt;
-      }
+    if (particle.y < -8) {
+      particle.y = height + 8;
+      particle.x = Math.random() * width;
     }
-  }
+    if (particle.x < -8) particle.x = width + 8;
+    if (particle.x > width + 8) particle.x = -8;
 
-  // 2. رسم القلب فـ Canvas مخفي لتعمير الداخل من بعد
-  const offCanvas = document.createElement('canvas');
-  const offCtx = offCanvas.getContext('2d');
-  offCanvas.width = width;
-  offCanvas.height = height;
-
-  offCtx.beginPath();
-  for (let t = 0; t <= Math.PI * 2 + 0.01; t += 0.01) {
-    const pt = getHeartPoint(t, scale, centerX, centerY);
-    if (t === 0) offCtx.moveTo(pt.x, pt.y);
-    else offCtx.lineTo(pt.x, pt.y);
-  }
-  offCtx.closePath();
-  offCtx.fillStyle = '#ffffff';
-  offCtx.fill();
-
-  const imageData = offCtx.getImageData(0, 0, width, height).data;
-  const stepX = 58;
-  const stepY = 21;
-
-  for (let y = 0; y < height; y += stepY) {
-    const rowOffset = ((y / stepY) % 2) * (stepX / 2);
-
-    for (let x = 0; x < width; x += stepX) {
-      const checkX = Math.floor(x + rowOffset);
-      if (checkX >= width) continue;
-
-      const idxC = (y * width + checkX) * 4;
-      const idxL = (y * width + Math.max(0, checkX - 20)) * 4;
-      const idxR = (y * width + Math.min(width - 1, checkX + 20)) * 4;
-      const idxT = (Math.max(0, y - 9) * width + checkX) * 4;
-      const idxB = (Math.min(height - 1, y + 9) * width + checkX) * 4;
-
-      const insideWell =
-        imageData[idxC + 3] > 128 &&
-        imageData[idxL + 3] > 128 &&
-        imageData[idxR + 3] > 128 &&
-        imageData[idxT + 3] > 128 &&
-        imageData[idxB + 3] > 128;
-
-      if (insideWell) {
-        const phrase = lovePhrases[Math.floor(Math.random() * lovePhrases.length)];
-        fillWords.push({
-          baseX: checkX,
-          baseY: y,
-          x: checkX,
-          y: y,
-          text: phrase,
-          color: colors[Math.floor(Math.random() * colors.length)],
-          alpha: 0,
-          waveSeed: (checkX * 0.012 + y * 0.015)
-        });
-      }
-    }
-  }
-}
-
-function drawDust() {
-  ambientDust.forEach((d) => {
-    d.x += d.vx;
-    d.y += d.vy;
-    d.phase += 0.03;
-
-    if (d.y < -10) {
-      d.y = height + 10;
-      d.x = Math.random() * width;
-    }
-    if (d.x < 0) d.x = width;
-    if (d.x > width) d.x = 0;
-
-    const alpha = 0.15 + ((Math.sin(d.phase) + 1) / 2) * 0.45;
-    ctx.save();
+    const alpha = 0.16 + (Math.sin(particle.phase) + 1) * 0.16;
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = d.color;
-    ctx.shadowColor = d.color;
-    ctx.shadowBlur = 8;
+    ctx.fillStyle = particle.color;
     ctx.beginPath();
-    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+    ctx.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
-  });
+  }
+  ctx.globalAlpha = 1;
 }
 
-function drawShockwaves() {
-  for (let i = shockwaves.length - 1; i >= 0; i--) {
-    const sw = shockwaves[i];
-    sw.radius += 2.2;
-    sw.alpha -= 0.012;
+function drawRipples(delta) {
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const ripple = ripples[i];
+    ripple.radius += 105 * delta;
+    ripple.alpha -= 0.42 * delta;
 
-    if (sw.alpha <= 0 || sw.radius >= sw.maxRadius) {
-      shockwaves.splice(i, 1);
+    if (ripple.alpha <= 0 || ripple.radius >= ripple.maxRadius) {
+      ripples.splice(i, 1);
       continue;
     }
 
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, sw.alpha);
-    ctx.strokeStyle = sw.color;
-    ctx.lineWidth = 2;
-    ctx.shadowColor = sw.color;
-    ctx.shadowBlur = 12;
+    ctx.globalAlpha = ripple.alpha;
+    ctx.strokeStyle = ripple.color;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+    ctx.arc(ripple.x, ripple.y, ripple.radius, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.restore();
   }
+  ctx.globalAlpha = 1;
 }
 
-function drawWord(item, beatScale, swayX, swayY, centerX, centerY, isOutline) {
-  if (item.alpha < 1) {
-    item.alpha = Math.min(1, item.alpha + 0.045);
-  }
+function drawSparks(delta) {
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const spark = sparks[i];
+    spark.age += delta;
+    spark.x += spark.vx * delta;
+    spark.y += spark.vy * delta;
+    spark.vx *= 0.97;
+    spark.vy *= 0.97;
 
-  // تموج خفيف داخل القلب ملي كيكون حي
-  const shimmer =
-    phase === 'alive'
-      ? Math.sin(animTime * 2.4 - (item.waveSeed || item.baseX * 0.01)) * 2.2
-      : 0;
-
-  let targetX = centerX + (item.baseX - centerX) * beatScale + swayX + shimmer;
-  let targetY = centerY + (item.baseY - centerY) * beatScale + swayY;
-
-  // تفاعل مع الماوس (كيتباعدو الكلمات بلطف)
-  const dx = mouse.x - targetX;
-  const dy = mouse.y - targetY;
-  const dist = Math.hypot(dx, dy);
-  const maxDist = 95;
-
-  if (dist < maxDist && dist > 0) {
-    const force = (maxDist - dist) / maxDist;
-    targetX -= (dx / dist) * force * 22;
-    targetY -= (dy / dist) * force * 22;
-  }
-
-  item.x += (targetX - item.x) * 0.12;
-  item.y += (targetY - item.y) * 0.12;
-
-  ctx.save();
-  ctx.globalAlpha = item.alpha;
-  ctx.font = isOutline
-    ? '700 12px "Segoe UI", sans-serif'
-    : '600 10.5px "Segoe UI", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = item.color;
-  ctx.shadowColor = item.color;
-  ctx.shadowBlur = isOutline ? 14 : 8;
-  ctx.fillText(item.text, item.x, item.y);
-  ctx.restore();
-}
-
-function animate() {
-  // مسح ناعم كيعطي أثر ضوئي خفيف
-  ctx.fillStyle = 'rgba(13, 6, 10, 0.42)';
-  ctx.fillRect(0, 0, width, height);
-
-  animTime += 0.035;
-
-  // غبار ضوئي وحلقات نبضية
-  drawDust();
-  drawShockwaves();
-
-  // سرعة أبطأ وأنعم فالرسم والتعمير باش تحسي بالبناء خطوة بخطوة
-  if (phase === 'outline') {
-    if (outlineIndex < outlineWords.length) {
-      outlineIndex += 0.22; // سرعة هادئة ومضبوطة لرسم المحيط
-    } else {
-      outlineIndex = outlineWords.length;
-      phase = 'filling';
+    const alpha = Math.max(0, 1 - spark.age / spark.life);
+    if (!alpha) {
+      sparks.splice(i, 1);
+      continue;
     }
-  } else if (phase === 'filling') {
-    if (fillIndex < fillWords.length) {
-      fillIndex += 1.15; // تعمير تدريجي ومريح للعين
-    } else {
-      fillIndex = fillWords.length;
-      phase = 'alive';
-      spawnShockwave(width / 2, height / 2, 260, '#ff758f');
-    }
-  }
 
-  const centerX = width / 2;
-  const centerY = height / 2;
-
-  let beatScale = 1;
-  let swayX = 0;
-  let swayY = 0;
-
-  if (phase === 'alive') {
-    // نبض متناغم + تمايل خفيف
-    const beatWave = Math.sin(animTime * 2.1);
-    beatScale = 1 + beatWave * 0.032;
-    swayX = Math.sin(animTime * 0.9) * 8;
-    swayY = Math.cos(animTime * 1.2) * 5;
-
-    // حلقة نبضية خفيفة كتخرج مع كل نبضة قوية
-    const currentCycle = Math.floor((animTime * 2.1) / (Math.PI * 2));
-    if (currentCycle > lastBeatCycle && beatWave > 0.7) {
-      lastBeatCycle = currentCycle;
-      spawnShockwave(centerX + swayX, centerY + swayY, 220, '#ff4d6d');
-    }
-  }
-
-  // رسم المحيط الخارجي (Outline)
-  const visibleOutline = Math.floor(outlineIndex);
-  for (let i = 0; i < visibleOutline; i++) {
-    drawWord(outlineWords[i], beatScale, swayX, swayY, centerX, centerY, true);
-  }
-
-  // رسم نقطة ضوئية هادية فـ راس آخر كلمة كتترسم فالمحيط
-  if (phase === 'outline' && visibleOutline > 0 && visibleOutline < outlineWords.length) {
-    const head = outlineWords[visibleOutline - 1];
-    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = spark.color;
     ctx.beginPath();
-    ctx.arc(head.x, head.y, 4, 0, Math.PI * 2);
-    ctx.fillStyle = '#fff0f3';
-    ctx.shadowColor = '#ff758f';
-    ctx.shadowBlur = 16;
+    ctx.arc(spark.x, spark.y, 1.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
   }
-
-  // رسم التعمير الداخلي (Fill)
-  const visibleFill = Math.floor(fillIndex);
-  for (let i = 0; i < visibleFill; i++) {
-    drawWord(fillWords[i], beatScale, swayX, swayY, centerX, centerY, false);
-  }
-
-  animationId = requestAnimationFrame(animate);
+  ctx.globalAlpha = 1;
 }
 
-window.addEventListener('resize', () => {
-  cancelAnimationFrame(animationId);
-  init();
-  animate();
+function drawWord(word, index, reveal, beatScale, swayX, swayY, delta) {
+  const visibility = Math.min(1, reveal - index);
+  if (visibility <= 0) return;
+
+  let targetX = centerX + (word.baseX - centerX) * beatScale + swayX;
+  let targetY = centerY + (word.baseY - centerY) * beatScale + swayY;
+  const dx = targetX - pointer.x;
+  const dy = targetY - pointer.y;
+  const distance = Math.hypot(dx, dy);
+  const influence = Math.max(0, 1 - distance / settings.repulsionRadius) * pointer.strength;
+
+  if (distance > 0 && influence > 0) {
+    targetX += (dx / distance) * influence * settings.repulsionDistance;
+    targetY += (dy / distance) * influence * settings.repulsionDistance;
+  }
+
+  const easing = 1 - Math.exp(-13 * delta);
+  word.x += (targetX - word.x) * easing;
+  word.y += (targetY - word.y) * easing;
+
+  const shimmer = 0.84 + (Math.sin(animationTime * 1.65 - word.seed) + 1) * 0.08;
+  ctx.globalAlpha = visibility * shimmer;
+  ctx.font = `${word.isOutline ? 650 : 560} ${word.renderSize}px "Segoe UI", "Helvetica Neue", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = word.color;
+  ctx.shadowColor = word.color;
+  ctx.shadowBlur = word.isOutline ? 4 : 2;
+  ctx.fillText(word.text, word.x, word.y);
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
+}
+
+function drawTracer() {
+  const index = Math.min(outlineWords.length - 1, Math.floor(outlineProgress));
+  const head = outlineWords[index];
+  if (!head || phase !== "outline") return;
+
+  const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 12);
+  glow.addColorStop(0, "rgba(255, 247, 248, 0.98)");
+  glow.addColorStop(0.28, "rgba(255, 153, 177, 0.78)");
+  glow.addColorStop(1, "rgba(255, 130, 156, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(head.x, head.y, 12, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function advancePhase(delta) {
+  if (phase === "outline") {
+    outlineProgress = Math.min(outlineWords.length, outlineProgress + settings.outlineWordsPerSecond * delta);
+    if (outlineProgress >= outlineWords.length) phase = "filling";
+  } else if (phase === "filling") {
+    fillProgress = Math.min(fillWords.length, fillProgress + settings.fillWordsPerSecond * delta);
+    if (fillProgress >= fillWords.length) {
+      phase = "alive";
+      addRipple(centerX, centerY, "#ff9eb2", Math.min(width, height) * 0.32);
+    }
+  }
+}
+
+function animate(timestamp) {
+  const delta = previousFrameTime ? Math.min((timestamp - previousFrameTime) / 1000, 0.05) : 0;
+  previousFrameTime = timestamp;
+  animationTime += delta;
+  pointer.strength += ((pointer.active ? 1 : 0) - pointer.strength) * Math.min(1, delta * 7);
+
+  advancePhase(delta);
+  ctx.clearRect(0, 0, width, height);
+  drawParticles(delta);
+  drawRipples(delta);
+  drawSparks(delta);
+
+  const breathing = phase === "alive" && !reducedMotion ? Math.sin(animationTime * 0.72) * 0.006 : 0;
+  const beatTime = animationTime % 2.8;
+  const firstBeat = Math.exp(-Math.pow((beatTime - 0.18) / 0.12, 2));
+  const secondBeat = Math.exp(-Math.pow((beatTime - 0.48) / 0.1, 2)) * 0.52;
+  const heartbeat = phase === "alive" && !reducedMotion ? firstBeat + secondBeat : 0;
+  const beatScale = 1 + breathing + heartbeat * 0.027;
+  const swayX = phase === "alive" && !reducedMotion ? Math.sin(animationTime * 0.48) * 3.5 : 0;
+  const swayY = phase === "alive" && !reducedMotion ? Math.cos(animationTime * 0.62) * 2 : 0;
+
+  const visibleOutline = Math.ceil(outlineProgress);
+  for (let i = 0; i < visibleOutline; i++) {
+    drawWord(outlineWords[i], i, outlineProgress, beatScale, swayX, swayY, delta);
+  }
+  drawTracer();
+
+  const visibleFill = Math.ceil(fillProgress);
+  for (let i = 0; i < visibleFill; i++) {
+    drawWord(fillWords[i], i, fillProgress, beatScale, swayX, swayY, delta);
+  }
+
+  window.requestAnimationFrame(animate);
+}
+
+canvas.addEventListener("pointermove", (event) => {
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+  pointer.active = true;
 });
 
-window.addEventListener('mousemove', (e) => {
-  mouse.x = e.clientX;
-  mouse.y = e.clientY;
+canvas.addEventListener("pointerleave", () => {
+  pointer.active = false;
 });
 
-window.addEventListener('mouseout', () => {
-  mouse.x = -1000;
-  mouse.y = -1000;
+canvas.addEventListener("pointerdown", (event) => {
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+  pointer.active = true;
+  addRipple(event.clientX, event.clientY, "#f3c88a", 190);
+  addSparkBurst(event.clientX, event.clientY);
 });
 
-// كليك فـ أي بلاصة كيطلق موجة ضوئية
-canvas.addEventListener('click', (e) => {
-  spawnShockwave(e.clientX, e.clientY, 190, '#ffd166');
+replayButton.addEventListener("click", () => {
+  resetAnimation();
+  previousFrameTime = 0;
 });
 
-replayBtn.addEventListener('click', () => {
-  cancelAnimationFrame(animationId);
-  init();
-  animate();
+window.addEventListener("resize", () => {
+  window.cancelAnimationFrame(resizeId);
+  resizeId = window.requestAnimationFrame(resizeCanvas);
 });
 
-init();
-animate();
+resizeCanvas();
+window.requestAnimationFrame(animate);

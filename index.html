@@ -3,14 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>I Love You - Heart Animation</title>
+  <meta name="theme-color" content="#100b17" />
+  <meta name="description" content="A heart formed from the words I love you in languages from around the world." />
+  <title>Love, in Every Language</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <canvas id="heartCanvas"></canvas>
-
-  <button id="replayBtn" title="Replay Animation">Replay</button>
-
+  <main class="scene">
+    <canvas id="heartCanvas" aria-label="An animated heart made of love phrases in many languages" role="img"></canvas>
+    <button id="replayBtn" type="button" title="Replay the heart animation">
+      <span class="replay-icon" aria-hidden="true">↻</span>
+      <span>Replay</span>
+    </button>
+  </main>
   <script src="script.js"></script>
 </body>
 </html>
